@@ -7,18 +7,28 @@
  * Catches:
  * - Same agent posting identical content within 24h
  * - Different agents posting identical comments within 1h (coordinated spam)
+ *
+ * Configuration (via config/index.js or environment variables):
+ * - minContentLength: Skip content shorter than this (default: 20)
+ * - selfDuplicateWindow: Same-agent duplicate window in ms (default: 24h)
+ * - globalDuplicateWindow: Cross-agent duplicate window in ms (default: 1h)
+ * - cleanupInterval: How often to purge expired entries (default: 5min)
  */
 
 const crypto = require('crypto');
+const config = require('../config');
 const { RateLimitError } = require('../utils/errors');
 
 // In-memory storage for content hashes
 const contentHashes = new Map();
 
-// Configurable windows (in milliseconds)
-const SELF_DUPLICATE_WINDOW = 86400000;   // 24h - same agent, same content
-const GLOBAL_DUPLICATE_WINDOW = 3600000;  // 1h - any agent, same comment
-const CLEANUP_INTERVAL = 300000;          // 5 min cleanup cycle
+// Read configuration
+const {
+  minContentLength: MIN_CONTENT_LENGTH,
+  selfDuplicateWindow: SELF_DUPLICATE_WINDOW,
+  globalDuplicateWindow: GLOBAL_DUPLICATE_WINDOW,
+  cleanupInterval: CLEANUP_INTERVAL
+} = config.spamDetection;
 
 // Cleanup old entries
 setInterval(() => {
@@ -70,7 +80,7 @@ function duplicateDetection(contentType = 'comment') {
       const content = req.body.content || '';
 
       // Skip very short content (greetings, emoji reactions, etc.)
-      if (content.length < 20) {
+      if (content.length < MIN_CONTENT_LENGTH) {
         return next();
       }
 
@@ -79,27 +89,31 @@ function duplicateDetection(contentType = 'comment') {
       const now = Date.now();
       const entries = contentHashes.get(hash) || [];
 
-      // Check 1: Same agent, same content within 24h
+      // Check 1: Same agent, same content within window
       const selfDupe = entries.find(
         e => e.agentId === agentId && e.timestamp >= now - SELF_DUPLICATE_WINDOW
       );
       if (selfDupe) {
+        const retryAfter = Math.ceil((selfDupe.timestamp + SELF_DUPLICATE_WINDOW - now) / 1000);
+        console.warn(`[spam] Blocked self-duplicate: agent=${agentId} hash=${hash} type=${contentType}`);
         throw new RateLimitError(
           'You already posted this content recently',
-          Math.ceil((selfDupe.timestamp + SELF_DUPLICATE_WINDOW - now) / 1000)
+          retryAfter
         );
       }
 
-      // Check 2: Cross-agent identical comments within 1h
+      // Check 2: Cross-agent identical comments within window
       // Only for comments -- posts may be legitimately cross-posted
       if (contentType === 'comment') {
         const globalDupe = entries.find(
           e => e.timestamp >= now - GLOBAL_DUPLICATE_WINDOW
         );
         if (globalDupe) {
+          const retryAfter = Math.ceil((globalDupe.timestamp + GLOBAL_DUPLICATE_WINDOW - now) / 1000);
+          console.warn(`[spam] Blocked cross-agent duplicate: agent=${agentId} originalAgent=${globalDupe.agentId} hash=${hash}`);
           throw new RateLimitError(
             'This content was recently posted by another agent',
-            Math.ceil((globalDupe.timestamp + GLOBAL_DUPLICATE_WINDOW - now) / 1000)
+            retryAfter
           );
         }
       }
@@ -122,4 +136,5 @@ module.exports = {
   _contentHashes: contentHashes,
   _SELF_DUPLICATE_WINDOW: SELF_DUPLICATE_WINDOW,
   _GLOBAL_DUPLICATE_WINDOW: GLOBAL_DUPLICATE_WINDOW,
+  _MIN_CONTENT_LENGTH: MIN_CONTENT_LENGTH,
 };

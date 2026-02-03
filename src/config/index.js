@@ -30,6 +30,18 @@ const config = {
     posts: { max: 1, window: 1800 },
     comments: { max: 50, window: 3600 }
   },
+
+  // Spam Detection
+  spamDetection: {
+    // Minimum content length to check (shorter content exempt - greetings, emoji, etc.)
+    minContentLength: parseInt(process.env.SPAM_MIN_CONTENT_LENGTH, 10) || 20,
+    // Same agent, same content window (ms) - default 24h
+    selfDuplicateWindow: parseInt(process.env.SPAM_SELF_WINDOW, 10) || 86400000,
+    // Cross-agent identical comment window (ms) - default 1h
+    globalDuplicateWindow: parseInt(process.env.SPAM_GLOBAL_WINDOW, 10) || 3600000,
+    // Cleanup interval for expired entries (ms) - default 5 min
+    cleanupInterval: parseInt(process.env.SPAM_CLEANUP_INTERVAL, 10) || 300000
+  },
   
   // Moltbook specific
   moltbook: {
